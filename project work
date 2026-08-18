@@ -1,0 +1,19 @@
+MIDI Dataset
+     ↓
+Extract Notes & Chords
+     ↓
+Convert Music → Numerical Sequences
+     ↓
+Create Training Sequences
+     ↓
+LSTM Neural Network
+     ↓
+Train Model
+     ↓
+Predict Next Notes
+     ↓
+Generate New Music
+     ↓
+Convert Notes → MIDI
+     ↓
+generated_music.mid
