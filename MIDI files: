@@ -1,0 +1,9 @@
+music_ai/
+│
+├── music_generator.py
+│
+└── midi_dataset/
+    ├── song1.mid
+    ├── song2.mid
+    ├── song3.mid
+    └── ...
