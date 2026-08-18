@@ -1,0 +1,10 @@
+| Component        | Technology           |
+| ---------------- | -------------------- |
+| Programming      | Python               |
+| Music processing | Music21              |
+| Deep Learning    | TensorFlow / Keras   |
+| Model            | LSTM                 |
+| Dataset          | MIDI files           |
+| Preprocessing    | Note/chord sequences |
+| Output           | MIDI                 |
+| Storage          | `.mid` file          |
