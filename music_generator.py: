@@ -1,0 +1,521 @@
+import os
+import glob
+import numpy as np
+
+from music21 import converter, instrument, note, chord, stream
+from tensorflow.keras.models import Sequential
+from tensorflow.keras.layers import LSTM, Dense, Dropout
+from tensorflow.keras.utils import to_categorical
+
+
+# ==========================================
+# CONFIGURATION
+# ==========================================
+
+DATASET_FOLDER = "midi_dataset"
+OUTPUT_FILE = "generated_music.mid"
+
+SEQUENCE_LENGTH = 100
+EPOCHS = 30
+BATCH_SIZE = 64
+
+
+# ==========================================
+# STEP 1: COLLECT MIDI FILES
+# ==========================================
+
+def get_midi_files():
+
+    files = glob.glob(
+        os.path.join(DATASET_FOLDER, "*.mid")
+    )
+
+    files += glob.glob(
+        os.path.join(DATASET_FOLDER, "*.midi")
+    )
+
+    print("MIDI files found:", len(files))
+
+    return files
+
+
+# ==========================================
+# STEP 2: EXTRACT NOTES FROM MIDI
+# ==========================================
+
+def extract_notes():
+
+    notes = []
+
+    midi_files = get_midi_files()
+
+    for file in midi_files:
+
+        print("Processing:", file)
+
+        try:
+
+            midi = converter.parse(file)
+
+            print("Parsing MIDI...")
+
+            parts = instrument.partitionByInstrument(midi)
+
+            if parts:
+
+                # Select piano or first instrument
+                if hasattr(parts, "parts"):
+
+                    selected_part = None
+
+                    for part in parts.parts:
+
+                        if isinstance(
+                            part.getInstrument(),
+                            instrument.Piano
+                        ):
+
+                            selected_part = part
+                            break
+
+                    if selected_part is None:
+                        selected_part = parts.parts[0]
+
+                    elements = selected_part.recurse()
+
+                else:
+                    elements = midi.flat.notes
+
+            else:
+
+                elements = midi.flat.notes
+
+            for element in elements:
+
+                # Single note
+                if isinstance(element, note.Note):
+
+                    notes.append(
+                        str(element.pitch)
+                    )
+
+                # Chord
+                elif isinstance(element, chord.Chord):
+
+                    chord_notes = ".".join(
+                        str(n)
+                        for n in element.normalOrder
+                    )
+
+                    notes.append(chord_notes)
+
+        except Exception as error:
+
+            print(
+                "Error processing file:",
+                file,
+                error
+            )
+
+    print("Total musical elements:", len(notes))
+
+    return notes
+
+
+# ==========================================
+# STEP 3: PREPROCESS DATA
+# ==========================================
+
+def prepare_sequences(notes):
+
+    unique_notes = sorted(
+        list(set(notes))
+    )
+
+    note_to_int = {
+        note_name: number
+        for number, note_name
+        in enumerate(unique_notes)
+    }
+
+    network_input = []
+    network_output = []
+
+    for i in range(
+        0,
+        len(notes) - SEQUENCE_LENGTH,
+        1
+    ):
+
+        sequence = notes[
+            i:i + SEQUENCE_LENGTH
+        ]
+
+        next_note = notes[
+            i + SEQUENCE_LENGTH
+        ]
+
+        network_input.append(
+            [
+                note_to_int[
+                    note_name
+                ]
+                for note_name in sequence
+            ]
+        )
+
+        network_output.append(
+            note_to_int[next_note]
+        )
+
+    n_patterns = len(network_input)
+
+    print(
+        "Number of training patterns:",
+        n_patterns
+    )
+
+    network_input = np.reshape(
+        network_input,
+        (
+            n_patterns,
+            SEQUENCE_LENGTH,
+            1
+        )
+    )
+
+    network_input = (
+        network_input /
+        float(len(unique_notes))
+    )
+
+    network_output = to_categorical(
+        network_output,
+        num_classes=len(unique_notes)
+    )
+
+    return (
+        network_input,
+        network_output,
+        unique_notes
+    )
+
+
+# ==========================================
+# STEP 4: BUILD LSTM MODEL
+# ==========================================
+
+def create_model(
+    network_input,
+    unique_notes
+):
+
+    model = Sequential()
+
+    model.add(
+        LSTM(
+            256,
+            input_shape=(
+                network_input.shape[1],
+                network_input.shape[2]
+            ),
+            return_sequences=True
+        )
+    )
+
+    model.add(
+        Dropout(0.3)
+    )
+
+    model.add(
+        LSTM(
+            256,
+            return_sequences=True
+        )
+    )
+
+    model.add(
+        Dropout(0.3)
+    )
+
+    model.add(
+        LSTM(128)
+    )
+
+    model.add(
+        Dropout(0.3)
+    )
+
+    model.add(
+        Dense(
+            128,
+            activation="relu"
+        )
+    )
+
+    model.add(
+        Dense(
+            len(unique_notes),
+            activation="softmax"
+        )
+    )
+
+    model.compile(
+        loss="categorical_crossentropy",
+        optimizer="adam"
+    )
+
+    model.summary()
+
+    return model
+
+
+# ==========================================
+# STEP 5: TRAIN MODEL
+# ==========================================
+
+def train_model(
+    model,
+    network_input,
+    network_output
+):
+
+    print("\nTraining AI model...\n")
+
+    model.fit(
+        network_input,
+        network_output,
+        epochs=EPOCHS,
+        batch_size=BATCH_SIZE
+    )
+
+    model.save(
+        "music_generator_model.keras"
+    )
+
+    print(
+        "\nModel saved successfully."
+    )
+
+
+# ==========================================
+# STEP 6: GENERATE NEW MUSIC
+# ==========================================
+
+def generate_music(
+    model,
+    network_input,
+    unique_notes,
+    number_of_notes=300
+):
+
+    print("\nGenerating music...\n")
+
+    int_to_note = {
+        number: note_name
+        for number, note_name
+        in enumerate(unique_notes)
+    }
+
+    start_index = np.random.randint(
+        0,
+        len(network_input) - 1
+    )
+
+    pattern = network_input[
+        start_index
+    ].flatten()
+
+    prediction_output = []
+
+    for _ in range(number_of_notes):
+
+        prediction_input = np.reshape(
+            pattern,
+            (
+                1,
+                len(pattern),
+                1
+            )
+        )
+
+        prediction_input = (
+            prediction_input /
+            float(len(unique_notes))
+        )
+
+        prediction = model.predict(
+            prediction_input,
+            verbose=0
+        )
+
+        index = np.argmax(prediction)
+
+        result = int_to_note[index]
+
+        prediction_output.append(
+            result
+        )
+
+        pattern = np.append(
+            pattern[1:],
+            index
+        )
+
+    return prediction_output
+
+
+# ==========================================
+# STEP 7: CONVERT GENERATED NOTES TO MIDI
+# ==========================================
+
+def create_midi(
+    prediction_output,
+    filename
+):
+
+    print(
+        "Creating MIDI file..."
+    )
+
+    output_notes = []
+
+    offset = 0
+
+    for pattern in prediction_output:
+
+        # Single note
+        if "." not in pattern:
+
+            new_note = note.Note(
+                pattern
+            )
+
+            new_note.storedInstrument = (
+                instrument.Piano()
+            )
+
+            output_notes.append(
+                new_note
+            )
+
+        # Chord
+        else:
+
+            notes_in_chord = (
+                pattern.split(".")
+            )
+
+            chord_notes = []
+
+            for current_note in notes_in_chord:
+
+                new_note = note.Note(
+                    int(current_note)
+                )
+
+                new_note.storedInstrument = (
+                    instrument.Piano()
+                )
+
+                chord_notes.append(
+                    new_note
+                )
+
+            new_chord = chord.Chord(
+                chord_notes
+            )
+
+            output_notes.append(
+                new_chord
+            )
+
+        output_notes[-1].offset = offset
+
+        offset += 0.5
+
+    midi_stream = stream.Stream(
+        output_notes
+    )
+
+    midi_stream.write(
+        "midi",
+        fp=filename
+    )
+
+    print(
+        "\nGenerated MIDI saved as:",
+        filename
+    )
+
+
+# ==========================================
+# MAIN PROGRAM
+# ==========================================
+
+def main():
+
+    print(
+        "================================"
+    )
+
+    print(
+        "     AI MUSIC GENERATOR"
+    )
+
+    print(
+        "================================"
+    )
+
+    # Collect and preprocess MIDI data
+    notes = extract_notes()
+
+    if len(notes) <= SEQUENCE_LENGTH:
+
+        print(
+            "\nNot enough musical data."
+        )
+
+        print(
+            "Add more MIDI files to "
+            "'midi_dataset'."
+        )
+
+        return
+
+    (
+        network_input,
+        network_output,
+        unique_notes
+    ) = prepare_sequences(notes)
+
+    # Create neural network
+    model = create_model(
+        network_input,
+        unique_notes
+    )
+
+    # Train model
+    train_model(
+        model,
+        network_input,
+        network_output
+    )
+
+    # Generate music
+    prediction_output = generate_music(
+        model,
+        network_input,
+        unique_notes,
+        number_of_notes=300
+    )
+
+    # Save MIDI
+    create_midi(
+        prediction_output,
+        OUTPUT_FILE
+    )
+
+
+if __name__ == "__main__":
+    main()
